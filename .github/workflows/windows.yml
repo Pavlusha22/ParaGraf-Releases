@@ -13,29 +13,34 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Verify installer, test app and uninstall
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Build installer, test app and uninstall
         shell: pwsh
         run: |
           $meta = Get-Content package/release.json -Raw | ConvertFrom-Json
           if ($meta.version -cnotmatch '^\d+\.\d+\.\d+(-rc\.\d+)?$') {throw "Invalid version"}
           $out = "ParaGraf-$($meta.version)-Setup.exe"
-          $file = [IO.File]::Create("$pwd/$out")
-          try {
-            foreach ($part in $meta.parts) {
-              if ($part -cnotmatch '^part-[0-9]{3}$') {throw "Invalid part"}
-              $src = [IO.File]::OpenRead("$pwd/package/$part")
-              try { $src.CopyTo($file) } finally { $src.Dispose() }
-            }
-          } finally { $file.Dispose() }
-          if ((Get-FileHash $out -Algorithm SHA256).Hash -ne $meta.sha256) {throw 'Checksum mismatch'}
+          if ((Get-FileHash package/application.zip -Algorithm SHA256).Hash -ne $meta.sha256) {throw 'Checksum mismatch'}
+          python package/runtime.py "$pwd/package"
+          if ($LASTEXITCODE) {throw 'Runtime failed'}
+          $nsis = "${env:ProgramFiles(x86)}\NSIS\makensis.exe"
+          if (!(Test-Path $nsis)) {choco install nsis -y --no-progress}
+          & $nsis /V2 "/DBUILD=$pwd\package" "/DVERSION=$($meta.version)" "package\setup.nsi"
+          if ($LASTEXITCODE) {throw 'NSIS failed'}
+          Move-Item "package/$out" $out
           $proc = Start-Process "$pwd/$out" -ArgumentList '/S' -Wait -PassThru
           if ($proc.ExitCode) {throw "Setup failed"}
           $app = "$env:LOCALAPPDATA/Programs/ParaGraf"
           $env:QT_QPA_PLATFORM='offscreen'
+          if (!(Test-Path "$app/app/.pg-runtime")) {throw 'Missing application marker'}
           & "$app/app/python.exe" -m paragraf --self-test
           if ($LASTEXITCODE) { throw "Startup test failed" }
           $proc = Start-Process "$app/Uninstall.exe" -ArgumentList '/S' -Wait -PassThru
           if ($proc.ExitCode) {throw 'Uninstall failed'}
+          for ($i=0; $i -lt 20 -and (Test-Path "$app/app/python.exe"); $i++) { Start-Sleep -Seconds 1 }
+          if (Test-Path "$app/app/python.exe") {throw 'Uninstaller left Python'}
       - uses: actions/upload-artifact@v4
         with:
           name: installer
@@ -46,10 +51,15 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      id-token: write
+      attestations: write
     steps:
       - uses: actions/download-artifact@v4
         with:
           name: installer
+      - uses: actions/attest-build-provenance@v3
+        with:
+          subject-path: 'ParaGraf-*-Setup.exe'
       - name: Publish checked installer
         env:
           GH_TOKEN: ${{ github.token }}
@@ -61,5 +71,5 @@ jobs:
           [[ $name =~ ^ParaGraf-([0-9]+\.[0-9]+\.[0-9]+(-rc\.[0-9]+)?)-Setup\.exe$ ]]
           version=${BASH_REMATCH[1]}
           args=()
-          if [[ $version == *-rc.* ]]; then args+=(--prerelease); fi
+          if [[ $version == *-rc.* ]]; then args+=(--prerelease --latest=false); fi
           gh release create "v$version" "$name" --target "$GITHUB_SHA" --title "ParaGraf $version" --notes "Windows x64 · Українська / Русский" "${args[@]}"
