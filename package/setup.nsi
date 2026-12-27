@@ -5,14 +5,14 @@ Unicode true
 !include "x64.nsh"
 !define KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\ParaGraf"
 Name "ParaGraf ${VERSION}"
-OutFile "${BUILD}/ParaGraf-${VERSION}-Setup.exe"
+OutFile "${BUILD}\ParaGraf-${VERSION}-Setup.exe"
 InstallDir "$LOCALAPPDATA\Programs\ParaGraf"
 InstallDirRegKey HKCU "${KEY}" "InstallLocation"
 RequestExecutionLevel user
 SetCompressor /SOLID zlib
 BrandingText "ParaGraf · ${VERSION}"
-!define MUI_ICON "${BUILD}/app/ParaGraf.ico"
-!define MUI_UNICON "${BUILD}/app/ParaGraf.ico"
+!define MUI_ICON "${BUILD}\app\ParaGraf.ico"
+!define MUI_UNICON "${BUILD}\app\ParaGraf.ico"
 !define MUI_ABORTWARNING
 !insertmacro MUI_PAGE_DIRECTORY
 !insertmacro MUI_PAGE_INSTFILES
@@ -67,7 +67,7 @@ Section
   IfFileExists "$INSTDIR\app.next\*.*" conflict
   IfFileExists "$INSTDIR\app.old\*.*" conflict
   SetOutPath "$INSTDIR\app.next"
-  File /r "${BUILD}/app/*"
+  File /r "${BUILD}\app\*"
   SetOutPath "$INSTDIR"
   ClearErrors
   IfFileExists "$INSTDIR\app\.pg-runtime" 0 install
