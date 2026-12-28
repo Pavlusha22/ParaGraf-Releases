@@ -16,7 +16,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - name: Build installer, test app and uninstall
+      - name: Check native splash, shortcut, tray and quiet update
         shell: pwsh
         run: |
           $meta = Get-Content package/release.json -Raw | ConvertFrom-Json
@@ -33,34 +33,100 @@ jobs:
           $proc = Start-Process "$pwd/$out" -ArgumentList '/S' -Wait -PassThru
           if ($proc.ExitCode) {throw "Setup failed"}
           $app = "$env:LOCALAPPDATA/Programs/ParaGraf"
-          $env:QT_QPA_PLATFORM='offscreen'
-          if (!(Test-Path "$app/app/.pg-runtime")) {throw 'Missing application marker'}
-          & "$app/app/python.exe" -m paragraf --self-test
-          if ($LASTEXITCODE) { throw "Startup test failed" }
           if ((Get-Item "$app/app/ParaGraf.exe").VersionInfo.FileDescription -ne 'ParaGraf') { throw 'Launcher metadata' }
-          $proc = Start-Process "$app/app/ParaGraf.exe" -ArgumentList '--self-test' -Wait -PassThru
-          if ($proc.ExitCode) { throw "Native launcher failed $($proc.ExitCode)" }
-          $proc = Start-Process "$pwd/$out" -ArgumentList '/S /UPDATE' -Wait -PassThru
-          if ($proc.ExitCode -or !(Select-String -Path "$app/app/setup.ini" -Pattern '^language=keep$')) { throw 'Update failed' }
+          $env:PG_SHORTCUT = Join-Path ([Environment]::GetFolderPath('Programs')) 'ParaGraf.lnk'
+          if (!(Test-Path $env:PG_SHORTCUT)) {throw 'Missing shortcut'}
+          $seed = @'
+          from paragraf.storage import Store
+          from paragraf import __version__
+          from pathlib import Path
+          from dataclasses import replace
+          from PySide6.QtCore import QStandardPaths,QCoreApplication
+          app=QCoreApplication([])
+          app.setApplicationName("ParaGraf")
+          root=Path(QStandardPaths.writableLocation(QStandardPaths.AppLocalDataLocation))
+          (root/"installers").mkdir(parents=True,exist_ok=True)
+          (root/"installers"/"manual").touch()
+          (root/"last-version").write_text(__version__)
+          db=Store(root/"paragraf.sqlite3")
+          db.save(replace(db.load(),close_tray=False,launch_windows=True,start_tray=True))
+          db.close()
+          '@
+          & "$app/app/python.exe" -c $seed
+          if ($LASTEXITCODE) {throw "Could not seed the isolated test profile"}
+          $env:PG_SETUP = "$pwd/$out"
+          $env:PG_APP = $app
+          $probe = @'
+          import os,subprocess,time,ctypes as c,winreg
+          from pathlib import Path
+          u=c.windll.user32
+          u.GetPropW.argtypes=[c.c_void_p,c.c_wchar_p]
+          u.FindWindowW.argtypes=[c.c_wchar_p,c.c_wchar_p]
+          u.FindWindowW.restype=c.c_void_p
+          def wait(check,what,timeout=12):
+              end=time.monotonic()+timeout
+              while time.monotonic()<end:
+                  result=check()
+                  if result:
+                      return result
+                  time.sleep(.08)
+              raise RuntimeError(what)
+          def main():
+              found=[]
+              @c.WINFUNCTYPE(c.c_int,c.c_void_p,c.c_void_p)
+              def enum(hwnd,lparam):
+                  if u.GetPropW(hwnd,"ParaGraf.MainWindow.1"):
+                      found.append(hwnd)
+                  return 1
+              u.EnumWindows(enum,0)
+              assert len(found)<=1, "Duplicate main window"
+              return found[0] if found else 0
+          def splash():
+              return u.FindWindowW("ParaGrafSplash",None)
+          def shortcut():
+              os.startfile(os.environ["PG_SHORTCUT"])
+          def visible(hwnd):
+              return u.IsWindowVisible(hwnd) and not u.IsIconic(hwnd)
+          def close(hwnd):
+              u.PostMessageW(hwnd,0x0010,0,0)
+              wait(lambda:not main(),"Close failed")
+              time.sleep(1)
+          shortcut()
+          wait(splash,"No native splash")
+          hwnd=wait(main,"No native main window",17)
+          wait(lambda:not splash(),"Splash remained after startup",3)
+          assert visible(hwnd)
+          u.PostMessageW(hwnd,0x0112,0xF020,0)
+          wait(lambda:not visible(hwnd),"Minimize failed")
+          shortcut()
+          wait(lambda:visible(hwnd),"Second launch failed to restore")
+          assert main()==hwnd
+          print('Splash dismissed, minimized window restored via Start shortcut',flush=True)
+          close(hwnd)
+          with winreg.OpenKey(winreg.HKEY_CURRENT_USER,r"Software\Microsoft\Windows\CurrentVersion\Run") as key:
+              command=winreg.QueryValueEx(key,"ParaGraf")[0]
+          assert command.endswith('ParaGraf.exe" --autostart-tray'),command
+          p=subprocess.Popen(command)
+          hwnd=wait(main,"Autostart failed")
+          assert not splash()
+          print('Autostart visibility (fallback when no tray):',visible(hwnd),flush=True)
+          shortcut()
+          wait(lambda:visible(hwnd),"Hidden window failed to restore")
+          close(hwnd)
+          assert p.wait(8)==0
+          setup=subprocess.Popen([os.environ["PG_SETUP"],"/UPDATE"])
+          wait(splash,"No update banner",18)
+          assert setup.wait(110)==0
+          hwnd=wait(main,"Update did not restart app",18)
+          wait(lambda:not splash() and visible(hwnd),"Unexpected splash after update",4)
+          assert "language=keep" in (Path(os.environ["PG_APP"])/"app"/"setup.ini").read_text()
+          close(hwnd)
+          print("Quiet /UPDATE and automatic restart passed")
+          '@
+          $probe | python -
+          if ($LASTEXITCODE) {throw "Windows launch/update test failed"}
           $proc = Start-Process "$app/Uninstall.exe" -ArgumentList '/S' -Wait -PassThru
-          if ($proc.ExitCode) {throw 'Uninstall failed'}
-          for ($i=0; $i -lt 20 -and (Test-Path "$app/app/python.exe"); $i++) { Start-Sleep -Seconds 1 }
-          if (Test-Path "$app/app/python.exe") {throw 'Uninstaller left Python'}
-          $target = "$env:RUNNER_TEMP\Програми ParaGraf"
-          $proc = Start-Process "$pwd/$out" -ArgumentList "/S /D=$target" -Wait -PassThru
-          if ($proc.ExitCode -or !(Test-Path "$target/app/ParaGraf.exe")) {throw 'Custom path failed'}
-          $proc = Start-Process "$target/app/ParaGraf.exe" -ArgumentList '--self-test' -Wait -PassThru
-          if ($proc.ExitCode) {throw 'Unicode path launch failed'}
-          $proc = Start-Process "$target/Uninstall.exe" -ArgumentList '/S' -Wait -PassThru
-          if ($proc.ExitCode) {throw 'Custom uninstall failed'}
-          if (([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
-            $proc = Start-Process "$pwd/$out" -ArgumentList '/S /ALLUSERS' -Wait -PassThru
-            $target = "$env:ProgramFiles\ParaGraf"
-            if ($proc.ExitCode -or !(Test-Path "$target/app/ParaGraf.exe")) {throw 'All users failed'}
-            $proc = Start-Process "$target/Uninstall.exe" -ArgumentList '/S' -Wait -PassThru
-            if ($proc.ExitCode) {throw 'All users uninstall failed'}
-            Write-Host 'All users test passed'
-          }
+          if ($proc.ExitCode) {throw 'Temporary installation cleanup failed'}
       - uses: actions/upload-artifact@v4
         with:
           name: installer

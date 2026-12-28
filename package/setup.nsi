@@ -24,6 +24,8 @@ Var nonce
 Var locale
 Var old
 Var updating
+Var autoRestart
+Var updateLang
 !define MUI_WELCOMEFINISHPAGE_BITMAP "${BUILD}\app\wizard.bmp"
 !define MUI_HEADERIMAGE
 !define MUI_HEADERIMAGE_RIGHT
@@ -88,7 +90,40 @@ Function .onInit
   ${GetOptions} $0 "/UPDATE" $3
   ${IfNot} ${Errors}
     StrCpy $updating 1
-    Sleep 1800
+    ReadINIStr $3 "$INSTDIR\app\setup.ini" "setup" "scope"
+    ${If} $3 == "all"
+    ${OrIf} $3 == "user"
+      StrCpy $scope $3
+    ${EndIf}
+    ReadINIStr $3 "$INSTDIR\app\setup.ini" "setup" "langid"
+    StrCmp $3 "" +2
+    StrCpy $LANGUAGE $3
+    ${GetOptions} $0 "/UILANG=" $updateLang
+    ${If} $updateLang == "ru"
+      StrCpy $LANGUAGE ${LANG_RUSSIAN}
+    ${ElseIf} $updateLang == "uk"
+      StrCpy $LANGUAGE ${LANG_UKRAINIAN}
+    ${EndIf}
+    ${IfNot} ${Silent}
+      StrCpy $autoRestart 1
+      SetSilent silent
+      StrCpy $updateLang "uk"
+      ${If} $LANGUAGE == ${LANG_RUSSIAN}
+        StrCpy $updateLang "ru"
+      ${EndIf}
+      InitPluginsDir
+      File /oname=$PLUGINSDIR\Progress.exe "${BUILD}\app\ParaGraf.exe"
+      System::Call 'kernel32::GetCurrentProcessId() i.r3'
+      Exec '"$PLUGINSDIR\Progress.exe" --updating-$updateLang $3'
+    ${EndIf}
+    StrCpy $3 100
+    waitExit:
+      IfFileExists "$LOCALAPPDATA\ParaGraf\paragraf.lock" 0 stopped
+      Sleep 150
+      IntOp $3 $3 - 1
+      IntCmp $3 0 stopped stopped waitExit
+    stopped:
+    Sleep 600
   ${EndIf}
   ClearErrors
   ${GetOptions} $0 "/CHILD=" $nonce
@@ -181,6 +216,11 @@ Function CanInstall
   denied:
   MessageBox MB_OK|MB_ICONSTOP "$(Failed)" /SD IDOK
   Abort
+FunctionEnd
+Function .onInstFailed
+  StrCmp $autoRestart 1 0 endFailure
+  MessageBox MB_OK|MB_ICONSTOP "$(Failed)"
+  endFailure:
 FunctionEnd
 Function LaunchApp
   SetOutPath "$INSTDIR\app"
@@ -275,6 +315,8 @@ Section
     System::Call 'kernel32::CopyFileW(w "$EXEPATH", w r2, i 0)i.r3'
   ${EndIf}
   done:
+  StrCmp $autoRestart 1 0 +2
+  Call LaunchApp
 SectionEnd
 
 Function un.onInit
