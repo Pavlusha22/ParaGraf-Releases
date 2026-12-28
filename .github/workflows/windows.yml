@@ -41,7 +41,7 @@ jobs:
           $proc = Start-Process "$app/app/ParaGraf.exe" -ArgumentList '--self-test' -Wait -PassThru
           if ($proc.ExitCode) { throw "Native launcher failed $($proc.ExitCode)" }
           $proc = Start-Process "$pwd/$out" -ArgumentList '/S /UPDATE' -Wait -PassThru
-          if ($proc.ExitCode -or !(Select-String -Path "$app/app/setup.ini" -Pattern '^language=keep -ArgumentList '/S' -Wait -PassThru$')) { throw 'Update failed' }
+          if ($proc.ExitCode -or !(Select-String -Path "$app/app/setup.ini" -Pattern '^language=keep$')) { throw 'Update failed' }
           $proc = Start-Process "$app/Uninstall.exe" -ArgumentList '/S' -Wait -PassThru
           if ($proc.ExitCode) {throw 'Uninstall failed'}
           for ($i=0; $i -lt 20 -and (Test-Path "$app/app/python.exe"); $i++) { Start-Sleep -Seconds 1 }
