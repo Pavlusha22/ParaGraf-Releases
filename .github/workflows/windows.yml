@@ -138,6 +138,13 @@ jobs:
           wait(lambda:visible(hwnd),"Hidden window failed to restore")
           close(hwnd)
           assert p.wait(8)==0
+          leftovers=[]
+          for name in ("app.next", "app.old"):
+              folder=Path(os.environ["PG_APP"])/name
+              folder.mkdir(exist_ok=True)
+              marker=folder/"keep.txt"
+              marker.write_text("preserve")
+              leftovers.append(marker)
           setup=subprocess.Popen([os.environ["PG_SETUP"],"/UPDATE"])
           wait(splash,"No update banner",18)
           assert setup.wait(110)==0
@@ -145,7 +152,11 @@ jobs:
           wait(lambda:not splash() and visible(hwnd),"Unexpected splash after update",4)
           assert "language=keep" in (Path(os.environ["PG_APP"])/"app"/"setup.ini").read_text()
           close(hwnd)
-          print("Quiet /UPDATE and automatic restart passed")
+          for marker in leftovers:
+              assert marker.read_text()=="preserve"
+              marker.unlink()
+              marker.parent.rmdir()
+          print("Quiet /UPDATE, preservation of existing staging folders and automatic restart passed")
           '@
           $probe | python -
           if ($LASTEXITCODE) {throw "Windows launch/update test failed"}

@@ -26,6 +26,8 @@ Var old
 Var updating
 Var autoRestart
 Var updateLang
+Var nextDir
+Var backupDir
 !define MUI_WELCOMEFINISHPAGE_BITMAP "${BUILD}\app\wizard.bmp"
 !define MUI_HEADERIMAGE
 !define MUI_HEADERIMAGE_RIGHT
@@ -52,6 +54,10 @@ LangString Busy ${LANG_UKRAINIAN} "Закрийте ParaGraf через меню
 LangString Busy ${LANG_RUSSIAN} "Закройте ParaGraf через меню рядом с часами и повторите попытку."
 LangString Other ${LANG_UKRAINIAN} "Виберіть окрему папку для ParaGraf."
 LangString Other ${LANG_RUSSIAN} "Выберите отдельную папку для ParaGraf."
+LangString Existing ${LANG_UKRAINIAN} "Тут уже встановлено ParaGraf з іншими параметрами доступу. Оновити програму, зберігши попередній режим встановлення?"
+LangString Existing ${LANG_RUSSIAN} "Здесь уже установлен ParaGraf с другими параметрами доступа. Обновить программу, сохранив прежний режим установки?"
+LangString SettingsError ${LANG_UKRAINIAN} "Не вдалося визначити режим встановлення. Перевірте файл $INSTDIR\app\setup.ini."
+LangString SettingsError ${LANG_RUSSIAN} "Не удалось определить режим установки. Проверьте файл $INSTDIR\app\setup.ini."
 LangString Keep ${LANG_UKRAINIAN} "Видалити також профіль, сеанси й розклад? Дані в OneDrive залишаться без змін."
 LangString Keep ${LANG_RUSSIAN} "Удалить также профиль, сеансы и расписание? Данные в OneDrive останутся без изменений."
 LangString ScopeTitle ${LANG_UKRAINIAN} "Кому встановити ParaGraf?"
@@ -244,36 +250,67 @@ Section
     Abort
   ready:
   ReadINIStr $0 "$INSTDIR\app\setup.ini" "setup" "scope"
-  StrCmp $0 "" +2
-  StrCmp $0 $scope 0 conflict
+  StrCmp $0 "" scopeReady
+  StrCmp $0 $scope scopeReady
+  StrCmp $0 "all" existingScope
+  StrCmp $0 "user" existingScope
+  MessageBox MB_OK|MB_ICONSTOP "$(SettingsError)" /SD IDOK
+  Abort
+  existingScope:
+    ; Only the original process can choose scope, never an elevated child.
+    StrCmp $child 1 invalidScope
+    MessageBox MB_YESNO|MB_DEFBUTTON2|MB_ICONQUESTION "$(Existing)" /SD IDNO IDYES reuseScope
+    Abort
+    invalidScope:
+    MessageBox MB_OK|MB_ICONSTOP "$(SettingsError)" /SD IDOK
+    Abort
+    reuseScope:
+    StrCpy $scope $0
+  scopeReady:
   ReadRegStr $old HKCU "${KEY}" "DisplayVersion"
   ${If} $scope == "all"
     ReadRegStr $old HKLM "${KEY}" "DisplayVersion"
   ${EndIf}
   Call CanInstall
   StrCmp $child "done" register
-  IfFileExists "$INSTDIR\app.next\*.*" conflict
-  IfFileExists "$INSTDIR\app.old\*.*" conflict
-  SetOutPath "$INSTDIR\app.next"
+  ; Reserve a new staging directory next to the installation. Never reuse or
+  ; erase staging/backup folders left behind by an earlier installer.
+  ClearErrors
+  CreateDirectory "$INSTDIR"
+  IfErrors stagingFailed
+  GetTempFileName $nextDir "$INSTDIR"
+  IfErrors stagingFailed
+  Delete "$nextDir"
+  IfErrors stagingFailed
+  StrCpy $backupDir "$nextDir.old"
+  IfFileExists "$backupDir" stagingFailed
+  CreateDirectory "$nextDir"
+  IfErrors stagingFailed
+  Goto unpack
+  stagingFailed:
+    MessageBox MB_OK|MB_ICONSTOP "$(Failed)" /SD IDOK
+    Abort
+  unpack:
+  SetOutPath "$nextDir"
   File /r "${BUILD}\app\*"
   SetOutPath "$INSTDIR"
   ClearErrors
   IfFileExists "$INSTDIR\app\.pg-runtime" 0 install
-  Rename "$INSTDIR\app" "$INSTDIR\app.old"
+  Rename "$INSTDIR\app" "$backupDir"
   IfErrors failed
   install:
   ClearErrors
-  Rename "$INSTDIR\app.next" "$INSTDIR\app"
+  Rename "$nextDir" "$INSTDIR\app"
   IfErrors 0 installed
-  Rename "$INSTDIR\app.old" "$INSTDIR\app"
+  Rename "$backupDir" "$INSTDIR\app"
   failed:
-  IfFileExists "$INSTDIR\app.next\.pg-runtime" 0 +2
-  RMDir /r "$INSTDIR\app.next"
+  IfFileExists "$nextDir\.pg-runtime" 0 +2
+  RMDir /r "$nextDir"
   MessageBox MB_OK|MB_ICONSTOP "$(Busy)" /SD IDOK
   Abort
   installed:
-  IfFileExists "$INSTDIR\app.old\.pg-runtime" 0 +2
-  RMDir /r "$INSTDIR\app.old"
+  IfFileExists "$backupDir\.pg-runtime" 0 +2
+  RMDir /r "$backupDir"
   WriteUninstaller "$INSTDIR\Uninstall.exe"
   FileOpen $0 "$INSTDIR\app\setup.ini" w
   FileWrite $0 "[setup]$\r$\nlanguage=$locale$\r$\nscope=$scope$\r$\nlangid=$LANGUAGE$\r$\n"
@@ -377,6 +414,8 @@ Section "Uninstall"
     Delete "$LOCALAPPDATA\ParaGraf\github-dev.dpapi"
     IfFileExists "$LOCALAPPDATA\ParaGraf\telegram-web\.paragraf-profile" 0 +2
     RMDir /r "$LOCALAPPDATA\ParaGraf\telegram-web"
+    IfFileExists "$LOCALAPPDATA\ParaGraf\telegram-tdlib\.paragraf-profile" 0 +2
+    RMDir /r "$LOCALAPPDATA\ParaGraf\telegram-tdlib"
     IfFileExists "$LOCALAPPDATA\ParaGraf\onedrive-web\.paragraf-profile" 0 +2
     RMDir /r "$LOCALAPPDATA\ParaGraf\onedrive-web"
     RMDir "$LOCALAPPDATA\ParaGraf"
