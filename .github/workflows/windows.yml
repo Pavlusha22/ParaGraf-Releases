@@ -41,7 +41,8 @@ jobs:
           $proc = Start-Process "$app/app/ParaGraf.exe" -ArgumentList '--self-test' -Wait -PassThru
           if ($proc.ExitCode) { throw "Native launcher failed $($proc.ExitCode)" }
           $proc = Start-Process "$pwd/$out" -ArgumentList '/S /UPDATE' -Wait -PassThru
-          if ($proc.ExitCode -or !(Select-String -Path "$app/app/setup.ini" -Pattern '^language=keep -ArgumentList '/S' -Wait -PassThru
+          if ($proc.ExitCode -or !(Select-String -Path "$app/app/setup.ini" -Pattern '^language=keep -ArgumentList '/S' -Wait -PassThru$')) { throw 'Update failed' }
+          $proc = Start-Process "$app/Uninstall.exe" -ArgumentList '/S' -Wait -PassThru
           if ($proc.ExitCode) {throw 'Uninstall failed'}
           for ($i=0; $i -lt 20 -and (Test-Path "$app/app/python.exe"); $i++) { Start-Sleep -Seconds 1 }
           if (Test-Path "$app/app/python.exe") {throw 'Uninstaller left Python'}
@@ -60,43 +61,6 @@ jobs:
             if ($proc.ExitCode) {throw 'All users uninstall failed'}
             Write-Host 'All users test passed'
           }
-      - uses: actions/upload-artifact@v4
-        with:
-          name: installer
-          path: ParaGraf-*-Setup.exe
-          retention-days: 3
-  publish:
-    needs: verify
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-      id-token: write
-      attestations: write
-    steps:
-      - uses: actions/download-artifact@v4
-        with:
-          name: installer
-      - uses: actions/attest-build-provenance@v3
-        with:
-          subject-path: 'ParaGraf-*-Setup.exe'
-      - name: Publish checked installer
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-        run: |
-          set -euo pipefail
-          files=(ParaGraf-*-Setup.exe)
-          name=${files[0]}
-          [[ $name =~ ^ParaGraf-([0-9]+\.[0-9]+\.[0-9]+(-rc\.[0-9]+)?)-Setup\.exe$ ]]
-          version=${BASH_REMATCH[1]}
-          args=()
-          if [[ $version == *-rc.* ]]; then args+=(--prerelease --latest=false); fi
-          gh release create "v$version" "$name" --target "$GITHUB_SHA" --title "ParaGraf $version" --notes "Windows x64 · Українська / Русский" "${args[@]}"
-)) { throw 'Update failed' }
-          $proc = Start-Process "$app/Uninstall.exe" -ArgumentList '/S' -Wait -PassThru
-          if ($proc.ExitCode) {throw 'Uninstall failed'}
-          for ($i=0; $i -lt 20 -and (Test-Path "$app/app/python.exe"); $i++) { Start-Sleep -Seconds 1 }
-          if (Test-Path "$app/app/python.exe") {throw 'Uninstaller left Python'}
       - uses: actions/upload-artifact@v4
         with:
           name: installer
