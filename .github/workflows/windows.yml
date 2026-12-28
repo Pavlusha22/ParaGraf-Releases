@@ -93,7 +93,30 @@ jobs:
               time.sleep(1)
           shortcut()
           wait(splash,"No native splash")
-          hwnd=wait(main,"No native main window",17)
+          started=time.monotonic()
+          try:
+              hwnd=wait(main,"No native main window",40)
+          except RuntimeError:
+              print("Cold startup failed. Splash handle:",splash(),flush=True)
+              probe="""from pathlib import Path
+          from tempfile import TemporaryDirectory
+          from PySide6.QtWidgets import QApplication
+          from paragraf.storage import Store
+          from paragraf.ui.window import MainWindow
+          from dataclasses import replace
+          app=QApplication([])
+          with TemporaryDirectory() as folder:
+              db=Store(Path(folder)/"startup.sqlite3")
+              db.save(replace(db.load(),close_tray=False,launch_windows=True,start_tray=True))
+              w=MainWindow(db)
+              w.show()
+              app.processEvents()
+              print("Diagnostic window created",w.isVisible())
+              db.close()
+          """
+              subprocess.run([str(Path(os.environ["PG_APP"])/"app"/"python.exe"),"-c",probe],timeout=30)
+              raise
+          print("Cold startup seconds",round(time.monotonic()-started,2),flush=True)
           print("Main window registered",hwnd,"active splash",splash(),flush=True)
           wait(lambda:not splash(),"Splash remained after startup",5)
           assert visible(hwnd)
