@@ -1,4 +1,5 @@
-Unicode true
+﻿Unicode true
+!include "nsDialogs.nsh"
 !include "MUI2.nsh"
 !include "FileFunc.nsh"
 !include "LogicLib.nsh"
@@ -14,6 +15,23 @@ BrandingText "ParaGraf · ${VERSION}"
 !define MUI_ICON "${BUILD}\app\ParaGraf.ico"
 !define MUI_UNICON "${BUILD}\app\ParaGraf.ico"
 !define MUI_ABORTWARNING
+
+Var scope
+Var personal
+Var shared
+Var child
+Var nonce
+Var locale
+Var old
+Var updating
+!define MUI_WELCOMEFINISHPAGE_BITMAP "${BUILD}\app\wizard.bmp"
+!define MUI_HEADERIMAGE
+!define MUI_HEADERIMAGE_RIGHT
+!define MUI_HEADERIMAGE_BITMAP "${BUILD}\app\header.bmp"
+!define MUI_LANGDLL_WINDOWTITLE "ParaGraf"
+!define MUI_LANGDLL_INFO "Оберіть мову / Выберите язык"
+!insertmacro MUI_PAGE_WELCOME
+Page custom ScopePage ScopeLeave
 !insertmacro MUI_PAGE_DIRECTORY
 !insertmacro MUI_PAGE_INSTFILES
 !define MUI_FINISHPAGE_RUN
@@ -26,31 +44,151 @@ BrandingText "ParaGraf · ${VERSION}"
 !insertmacro MUI_UNPAGE_INSTFILES
 !insertmacro MUI_LANGUAGE "Ukrainian"
 !insertmacro MUI_LANGUAGE "Russian"
-LangString Shortcut ${LANG_UKRAINIAN} "Створити ярлик на робочому столі"
-LangString Shortcut ${LANG_RUSSIAN} "Создать ярлык на рабочем столе"
+LangString Shortcut ${LANG_UKRAINIAN} "Ярлик на робочому столі"
+LangString Shortcut ${LANG_RUSSIAN} "Ярлык на рабочем столе"
 LangString Busy ${LANG_UKRAINIAN} "Закрийте ParaGraf через меню біля годинника та повторіть спробу."
 LangString Busy ${LANG_RUSSIAN} "Закройте ParaGraf через меню рядом с часами и повторите попытку."
 LangString Other ${LANG_UKRAINIAN} "Виберіть окрему папку для ParaGraf."
 LangString Other ${LANG_RUSSIAN} "Выберите отдельную папку для ParaGraf."
 LangString Keep ${LANG_UKRAINIAN} "Видалити також профіль, сеанси й розклад? Дані в OneDrive залишаться без змін."
 LangString Keep ${LANG_RUSSIAN} "Удалить также профиль, сеансы и расписание? Данные в OneDrive останутся без изменений."
+LangString ScopeTitle ${LANG_UKRAINIAN} "Кому встановити ParaGraf?"
+LangString ScopeTitle ${LANG_RUSSIAN} "Для кого установить ParaGraf?"
+LangString Personal ${LANG_UKRAINIAN} "Тільки для мене"
+LangString Personal ${LANG_RUSSIAN} "Только для меня"
+LangString Shared ${LANG_UKRAINIAN} "Для всіх користувачів (потрібні права адміністратора)"
+LangString Shared ${LANG_RUSSIAN} "Для всех пользователей (нужны права администратора)"
+LangString Failed ${LANG_UKRAINIAN} "Не вдалося встановити ParaGraf. Перевірте права на папку."
+LangString Failed ${LANG_RUSSIAN} "Не удалось установить ParaGraf. Проверьте права на папку."
+
 Function .onInit
   ${IfNot} ${RunningX64}
-    MessageBox MB_OK "Windows x64"
+    MessageBox MB_OK "Windows x64" /SD IDOK
     Abort
   ${EndIf}
+  StrCpy $scope "user"
+  ReadRegStr $1 HKCU "${KEY}" "InstallLocation"
+  ReadRegStr $2 HKLM "${KEY}" "InstallLocation"
+  ${If} $1 == ""
+  ${AndIf} $2 != ""
+  ${AndIf} $INSTDIR == "$LOCALAPPDATA\Programs\ParaGraf"
+    StrCpy $scope "all"
+    StrCpy $INSTDIR $2
+  ${EndIf}
   ${GetParameters} $0
-  ${If} $0 == "/UPDATE"
+  ClearErrors
+  ${GetOptions} $0 "/ALLUSERS" $3
+  ${IfNot} ${Errors}
+    StrCpy $scope "all"
+    ${If} $INSTDIR == "$LOCALAPPDATA\Programs\ParaGraf"
+      StrCpy $INSTDIR "$PROGRAMFILES64\ParaGraf"
+    ${EndIf}
+  ${EndIf}
+  ClearErrors
+  ${GetOptions} $0 "/UPDATE" $3
+  ${IfNot} ${Errors}
+    StrCpy $updating 1
     Sleep 1800
   ${EndIf}
+  ClearErrors
+  ${GetOptions} $0 "/CHILD=" $nonce
+  ${IfNot} ${Errors}
+    StrCpy $child 1
+    ${GetOptions} $0 "/SCOPE=" $scope
+    ${GetOptions} $0 "/LANGID=" $LANGUAGE
+    ${GetOptions} $0 "/LOCALE=" $locale
+    Return
+  ${EndIf}
+  ${IfNot} ${Silent}
+    !insertmacro MUI_LANGDLL_DISPLAY
+  ${EndIf}
+  StrCpy $locale "uk"
+  ${If} $LANGUAGE == ${LANG_RUSSIAN}
+    StrCpy $locale "ru"
+  ${EndIf}
+  ${If} ${Silent}
+  ${AndIf} $updating == 1
+    StrCpy $locale "keep"
+  ${EndIf}
+FunctionEnd
+
+Function ScopePage
+  ${If} $updating == 1
+    Abort
+  ${EndIf}
+  !insertmacro MUI_HEADER_TEXT "$(ScopeTitle)" " "
+  nsDialogs::Create 1018
+  Pop $0
+  ${NSD_CreateRadioButton} 0 12u 100% 18u "$(Personal)"
+  Pop $personal
+  ${NSD_CreateRadioButton} 0 36u 100% 24u "$(Shared)"
+  Pop $shared
+  ${If} $scope == "all"
+    ${NSD_Check} $shared
+  ${Else}
+    ${NSD_Check} $personal
+  ${EndIf}
+  nsDialogs::Show
+FunctionEnd
+
+Function ScopeLeave
+  ${NSD_GetState} $shared $0
+  ${If} $0 == ${BST_CHECKED}
+  ${AndIf} $scope != "all"
+    StrCpy $scope "all"
+    ReadRegStr $INSTDIR HKLM "${KEY}" "InstallLocation"
+    ${If} $INSTDIR == ""
+      StrCpy $INSTDIR "$PROGRAMFILES64\ParaGraf"
+    ${EndIf}
+  ${ElseIf} $0 != ${BST_CHECKED}
+  ${AndIf} $scope != "user"
+    StrCpy $scope "user"
+    ReadRegStr $INSTDIR HKCU "${KEY}" "InstallLocation"
+    ${If} $INSTDIR == ""
+      StrCpy $INSTDIR "$LOCALAPPDATA\Programs\ParaGraf"
+    ${EndIf}
+  ${EndIf}
+FunctionEnd
+
+Function CanInstall
+  UserInfo::GetAccountType
+  Pop $0
+  ${If} $0 == "Admin"
+    Return
+  ${EndIf}
+  ${If} $child == 1
+    Abort
+  ${EndIf}
+  ${If} $scope != "all"
+    ClearErrors
+    CreateDirectory "$INSTDIR"
+    IfErrors elevate
+    GetTempFileName $0 "$INSTDIR"
+    IfErrors elevate
+    Delete "$0"
+    Return
+  ${EndIf}
+  elevate:
+  System::Call 'kernel32::GetTickCount() i.r0'
+  StrCpy $nonce $0
+  ClearErrors
+  ExecShellWait "runas" "$EXEPATH" '/S /CHILD=$nonce /SCOPE=$scope /LANGID=$LANGUAGE /LOCALE=$locale /D=$INSTDIR' SW_SHOWNORMAL
+  IfErrors denied
+  ReadINIStr $0 "$INSTDIR\app\setup.ini" "setup" "completed"
+  StrCmp $0 $nonce 0 denied
+  StrCpy $child "done"
+  Return
+  denied:
+  MessageBox MB_OK|MB_ICONSTOP "$(Failed)" /SD IDOK
+  Abort
 FunctionEnd
 Function LaunchApp
   SetOutPath "$INSTDIR\app"
-  Exec '"$INSTDIR\app\pythonw.exe" -m paragraf'
+  Exec '"$INSTDIR\app\ParaGraf.exe"'
 FunctionEnd
 Function AddShortcut
   SetOutPath "$INSTDIR\app"
-  CreateShortcut "$DESKTOP\ParaGraf.lnk" "$INSTDIR\app\pythonw.exe" "-m paragraf" "$INSTDIR\app\ParaGraf.ico"
+  CreateShortcut "$DESKTOP\ParaGraf.lnk" "$INSTDIR\app\ParaGraf.exe" "" "$INSTDIR\app\ParaGraf.ico"
 FunctionEnd
 Section
   SetShellVarContext current
@@ -60,10 +198,20 @@ Section
     MessageBox MB_OK|MB_ICONSTOP "$(Other)" /SD IDOK
     Abort
   managed:
+    StrCmp $child 1 ready
     IfFileExists "$LOCALAPPDATA\ParaGraf\paragraf.lock" 0 ready
     MessageBox MB_RETRYCANCEL "$(Busy)" /SD IDCANCEL IDRETRY managed
     Abort
   ready:
+  ReadINIStr $0 "$INSTDIR\app\setup.ini" "setup" "scope"
+  StrCmp $0 "" +2
+  StrCmp $0 $scope 0 conflict
+  ReadRegStr $old HKCU "${KEY}" "DisplayVersion"
+  ${If} $scope == "all"
+    ReadRegStr $old HKLM "${KEY}" "DisplayVersion"
+  ${EndIf}
+  Call CanInstall
+  StrCmp $child "done" register
   IfFileExists "$INSTDIR\app.next\*.*" conflict
   IfFileExists "$INSTDIR\app.old\*.*" conflict
   SetOutPath "$INSTDIR\app.next"
@@ -86,10 +234,36 @@ Section
   installed:
   IfFileExists "$INSTDIR\app.old\.pg-runtime" 0 +2
   RMDir /r "$INSTDIR\app.old"
-  Delete "$LOCALAPPDATA\ParaGraf\github-dev.dpapi"
   WriteUninstaller "$INSTDIR\Uninstall.exe"
+  FileOpen $0 "$INSTDIR\app\setup.ini" w
+  FileWrite $0 "[setup]$\r$\nlanguage=$locale$\r$\nscope=$scope$\r$\nlangid=$LANGUAGE$\r$\n"
+  FileClose $0
+  register:
+  ${If} $scope == "all"
+    StrCmp $child "done" cache
+    SetShellVarContext all
+  ${Else}
+    StrCmp $child 1 complete
+  ${EndIf}
+  WriteRegStr SHCTX "${KEY}" "DisplayName" "ParaGraf"
+  WriteRegStr SHCTX "${KEY}" "DisplayVersion" "${VERSION}"
+  WriteRegStr SHCTX "${KEY}" "InstallLocation" "$INSTDIR"
+  WriteRegStr SHCTX "${KEY}" "DisplayIcon" "$INSTDIR\app\ParaGraf.exe"
+  WriteRegStr SHCTX "${KEY}" "UninstallString" '"$INSTDIR\Uninstall.exe"'
+  SetOutPath "$INSTDIR\app"
+  CreateShortcut "$SMPROGRAMS\ParaGraf.lnk" "$INSTDIR\app\ParaGraf.exe" "" "$INSTDIR\app\ParaGraf.ico"
+  IfFileExists "$DESKTOP\ParaGraf.lnk" 0 +2
+  Call AddShortcut
+  complete:
+  ${If} $child == 1
+    WriteINIStr "$INSTDIR\app\setup.ini" "setup" "completed" "$nonce"
+    Goto done
+  ${EndIf}
+  cache:
+  SetShellVarContext current
+  Delete "$LOCALAPPDATA\ParaGraf\github-dev.dpapi"
   CreateDirectory "$LOCALAPPDATA\ParaGraf\installers"
-  ReadRegStr $0 HKCU "${KEY}" "DisplayVersion"
+  StrCpy $0 $old
   ${If} $0 != ""
   ${AndIf} $0 != "${VERSION}"
     FileOpen $1 "$LOCALAPPDATA\ParaGraf\installers\previous" w
@@ -100,31 +274,62 @@ Section
   ${If} $EXEPATH != $2
     System::Call 'kernel32::CopyFileW(w "$EXEPATH", w r2, i 0)i.r3'
   ${EndIf}
-  WriteRegStr HKCU "${KEY}" "DisplayName" "ParaGraf"
-  WriteRegStr HKCU "${KEY}" "DisplayVersion" "${VERSION}"
-  WriteRegStr HKCU "${KEY}" "InstallLocation" "$INSTDIR"
-  WriteRegStr HKCU "${KEY}" "DisplayIcon" "$INSTDIR\app\ParaGraf.ico"
-  WriteRegStr HKCU "${KEY}" "UninstallString" '"$INSTDIR\Uninstall.exe"'
-  SetOutPath "$INSTDIR\app"
-  CreateShortcut "$SMPROGRAMS\ParaGraf.lnk" "$INSTDIR\app\pythonw.exe" "-m paragraf" "$INSTDIR\app\ParaGraf.ico"
+  done:
 SectionEnd
+
+Function un.onInit
+  ReadINIStr $scope "$INSTDIR\app\setup.ini" "setup" "scope"
+  ReadINIStr $LANGUAGE "$INSTDIR\app\setup.ini" "setup" "langid"
+FunctionEnd
+
 Section "Uninstall"
   SetShellVarContext current
+  IfFileExists "$INSTDIR\app\.pg-runtime" 0 stop
   IfFileExists "$LOCALAPPDATA\ParaGraf\paragraf.lock" 0 clean
     MessageBox MB_OK "$(Busy)" /SD IDOK
     Abort
   clean:
-  IfFileExists "$INSTDIR\app\.pg-runtime" 0 +2
+  UserInfo::GetAccountType
+  Pop $0
+  ${If} $0 != "Admin"
+    StrCmp $scope "all" elevate
+    ClearErrors
+    GetTempFileName $1 "$INSTDIR"
+    IfErrors elevate
+    Delete "$1"
+    Goto remove
+    elevate:
+    ClearErrors
+    ExecShellWait "runas" "$INSTDIR\Uninstall.exe" "/S _?=$INSTDIR" SW_SHOWNORMAL
+    IfErrors stop
+    IfFileExists "$INSTDIR\app\.pg-runtime" stop
+    Goto profile
+  ${EndIf}
+  remove:
+  ${If} $scope == "all"
+    SetShellVarContext all
+  ${EndIf}
+  ClearErrors
   RMDir /r "$INSTDIR\app"
+  IfErrors stop
+  IfFileExists "$INSTDIR\app\.pg-runtime" stop
   Delete "$SMPROGRAMS\ParaGraf.lnk"
   Delete "$DESKTOP\ParaGraf.lnk"
-  Delete "$INSTDIR\Uninstall.exe"
+  Delete /REBOOTOK "$INSTDIR\Uninstall.exe"
   RMDir "$INSTDIR"
-  DeleteRegKey HKCU "${KEY}"
+  DeleteRegKey SHCTX "${KEY}"
+  profile:
+  SetShellVarContext current
+  ${If} $scope == "user"
+    DeleteRegKey HKCU "${KEY}"
+    Delete "$SMPROGRAMS\ParaGraf.lnk"
+    Delete "$DESKTOP\ParaGraf.lnk"
+  ${EndIf}
   DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "ParaGraf"
   RMDir /r "$LOCALAPPDATA\ParaGraf\installers"
   IfFileExists "$LOCALAPPDATA\ParaGraf\paragraf.sqlite3" 0 keep
   MessageBox MB_YESNO|MB_DEFBUTTON2 "$(Keep)" /SD IDNO IDNO keep
+    Delete "$LOCALAPPDATA\ParaGraf\last-version"
     Delete "$LOCALAPPDATA\ParaGraf\paragraf.sqlite3*"
     Delete "$LOCALAPPDATA\ParaGraf\paragraf-v*.sqlite3"
     Delete "$LOCALAPPDATA\ParaGraf\github-dev.dpapi"
@@ -134,4 +339,8 @@ Section "Uninstall"
     RMDir /r "$LOCALAPPDATA\ParaGraf\onedrive-web"
     RMDir "$LOCALAPPDATA\ParaGraf"
   keep:
+  Goto exit
+  stop:
+  Abort
+  exit:
 SectionEnd
