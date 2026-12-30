@@ -363,6 +363,13 @@ FunctionEnd
 
 Section "Uninstall"
   SetShellVarContext current
+  SetOutPath "$TEMP"
+  StrCpy $child 0
+  ${GetParameters} $0
+  ClearErrors
+  ${GetOptions} $0 "/FILESONLY" $1
+  IfErrors +2
+    StrCpy $child 1
   IfFileExists "$INSTDIR\app\.pg-runtime" 0 stop
   IfFileExists "$LOCALAPPDATA\ParaGraf\paragraf.lock" 0 clean
     MessageBox MB_OK "$(Busy)" /SD IDOK
@@ -379,10 +386,20 @@ Section "Uninstall"
     Goto remove
     elevate:
     ClearErrors
-    ExecShellWait "runas" "$INSTDIR\Uninstall.exe" "/S _?=$INSTDIR" SW_SHOWNORMAL
+    ; Let NSIS run its elevated copy from TEMP so the installed EXE is not locked.
+    ; Only the original process may clean the invoking user's profile.
+    StrCmp $child 1 stop
+    ExecShellWait "runas" "$INSTDIR\Uninstall.exe" "/S /FILESONLY" SW_SHOWNORMAL
     IfErrors stop
-    IfFileExists "$INSTDIR\app\.pg-runtime" stop
-    Goto profile
+    StrCpy $2 300
+    waitFiles:
+      IfFileExists "$INSTDIR\Uninstall.exe" 0 filesGone
+      Sleep 100
+      IntOp $2 $2 - 1
+      IntCmp $2 0 stop stop waitFiles
+    filesGone:
+      IfFileExists "$INSTDIR\app\.pg-runtime" stop
+      Goto profile
   ${EndIf}
   remove:
   ${If} $scope == "all"
@@ -394,9 +411,10 @@ Section "Uninstall"
   IfFileExists "$INSTDIR\app\.pg-runtime" stop
   Delete "$SMPROGRAMS\ParaGraf.lnk"
   Delete "$DESKTOP\ParaGraf.lnk"
+  DeleteRegKey SHCTX "${KEY}"
   Delete /REBOOTOK "$INSTDIR\Uninstall.exe"
   RMDir "$INSTDIR"
-  DeleteRegKey SHCTX "${KEY}"
+  StrCmp $child 1 exit
   profile:
   SetShellVarContext current
   ${If} $scope == "user"
@@ -408,6 +426,7 @@ Section "Uninstall"
   RMDir /r "$LOCALAPPDATA\ParaGraf\installers"
   IfFileExists "$LOCALAPPDATA\ParaGraf\paragraf.sqlite3" 0 keep
   MessageBox MB_YESNO|MB_DEFBUTTON2 "$(Keep)" /SD IDNO IDNO keep
+    Delete "$LOCALAPPDATA\ParaGraf\diagnostics.log"
     Delete "$LOCALAPPDATA\ParaGraf\last-version"
     Delete "$LOCALAPPDATA\ParaGraf\paragraf.sqlite3*"
     Delete "$LOCALAPPDATA\ParaGraf\paragraf-v*.sqlite3"
