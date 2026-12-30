@@ -16,7 +16,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - name: Check native splash, shortcut, tray and quiet update
+      - name: Prepare Windows runtime
         shell: pwsh
         run: |
           $meta = Get-Content package/release.json -Raw | ConvertFrom-Json
@@ -25,6 +25,18 @@ jobs:
           if ((Get-FileHash package/application.zip -Algorithm SHA256).Hash -ne $meta.sha256) {throw 'Checksum mismatch'}
           python package/runtime.py "$pwd/package"
           if ($LASTEXITCODE) {throw 'Runtime failed'}
+      - name: Configure Telegram registration
+        env:
+          PARAGRAF_TG_API_ID: ${{ secrets.PARAGRAF_TG_API_ID }}
+          PARAGRAF_TG_API_HASH: ${{ secrets.PARAGRAF_TG_API_HASH }}
+        run: python -I package/registration.py package/app/ParaGraf.exe
+      - name: Check registration, installer, launch, update and uninstall
+        shell: pwsh
+        run: |
+          $meta = Get-Content package/release.json -Raw | ConvertFrom-Json
+          $out = "ParaGraf-$($meta.version)-Setup.exe"
+          $probe = Start-Process "$pwd/package/app/ParaGraf.exe" -ArgumentList '--self-test' -Wait -PassThru
+          if ($probe.ExitCode) {throw 'Application or Telegram registration check failed'}
           $nsis = "${env:ProgramFiles(x86)}\NSIS\makensis.exe"
           if (!(Test-Path $nsis)) {choco install nsis -y --no-progress}
           & $nsis /V2 /INPUTCHARSET UTF8 "/DBUILD=$pwd\package" "/DVERSION=$($meta.version)" "package\setup.nsi"
@@ -162,6 +174,9 @@ jobs:
           if ($LASTEXITCODE) {throw "Windows launch/update test failed"}
           $proc = Start-Process "$app/Uninstall.exe" -ArgumentList '/S' -Wait -PassThru
           if ($proc.ExitCode) {throw 'Temporary installation cleanup failed'}
+          for ($i=0; $i -lt 100 -and (Test-Path "$app/Uninstall.exe"); $i++) {Start-Sleep -Milliseconds 100}
+          if (Test-Path "$app/Uninstall.exe") {throw 'Uninstaller remained on disk'}
+          if ((Test-Path $app) -and !(Get-ChildItem -Force $app)) {throw 'Empty install directory remained on disk'}
       - uses: actions/upload-artifact@v4
         with:
           name: installer

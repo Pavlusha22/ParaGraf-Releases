@@ -1,12 +1,8 @@
 """Combine a compiled ParaGraf application with the locked Windows runtime."""
 
-import os
-import py_compile
-import re
 import shutil
 import subprocess
 import sys
-import tempfile
 from hashlib import sha256
 from pathlib import Path
 from urllib.request import urlretrieve
@@ -54,32 +50,7 @@ def include(file):
     return True
 
 
-def bundle_telegram(dest):
-    # Distribution is explicit. These two app values can be extracted from the
-    # installer. Never accept a user's session, database key or password here.
-    number = os.environ.get("PARAGRAF_TG_API_ID", "")
-    code = os.environ.get("PARAGRAF_TG_API_HASH", "")
-    if not (
-        re.fullmatch("[1-9][0-9]{0,9}", number)
-        and int(number) < 2**31
-        and re.fullmatch("[a-fA-F0-9]{32}", code)
-    ):
-        raise ValueError("Missing or invalid Telegram application registration")
-    if sys.version_info[:2] != (3, 12):
-        raise RuntimeError("Use CPython 3.12")
-    with tempfile.TemporaryDirectory() as temp:
-        source = Path(temp) / "_app.py"
-        source.write_text(f"REGISTRATION = {(number, code)!r}\n", encoding="ascii")
-        py_compile.compile(
-            str(source),
-            cfile=str(dest / "paragraf/telegram/_app.pyc"),
-            dfile="paragraf/telegram/_app.py",
-            doraise=True,
-            invalidation_mode=py_compile.PycInvalidationMode.UNCHECKED_HASH,
-        )
-
-
-def prepare(folder, *, telegram_app=False):
+def prepare(folder):
     embed = folder / "embed.zip"
     if not embed.exists():
         urlretrieve(PYTHON, embed)
@@ -144,8 +115,6 @@ def prepare(folder, *, telegram_app=False):
             raise RuntimeError(name)
     if not any((dest / "tdjson.libs").glob("tdjson-*.dll")):
         raise RuntimeError("tdjson.dll")
-    if telegram_app:
-        bundle_telegram(dest)
     if sys.platform == "win32":
         probe = (
             "import tdjson, segno, json\n"
@@ -159,4 +128,4 @@ def prepare(folder, *, telegram_app=False):
 
 
 if __name__ == "__main__":
-    prepare(Path(sys.argv[1]).resolve(), telegram_app="--telegram-app" in sys.argv[2:])
+    prepare(Path(sys.argv[1]).resolve())
