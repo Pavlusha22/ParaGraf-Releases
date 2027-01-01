@@ -430,6 +430,7 @@ Section "Uninstall"
   MessageBox MB_YESNO|MB_DEFBUTTON2 "$(Keep)" /SD IDNO IDNO keep
     Delete "$LOCALAPPDATA\ParaGraf\diagnostics.log"
     Delete "$LOCALAPPDATA\ParaGraf\signature.png"
+    Delete "$LOCALAPPDATA\ParaGraf\signature.removed"
     Delete "$LOCALAPPDATA\ParaGraf\signal-0.wav"
     Delete "$LOCALAPPDATA\ParaGraf\signal-1.wav"
     Delete "$LOCALAPPDATA\ParaGraf\signal-2.wav"
